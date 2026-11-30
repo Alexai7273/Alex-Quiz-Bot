@@ -303,3 +303,16 @@ Data lives in MongoDB Atlas — a free M0 cluster is enough to get started (see 
 *Built for educators, exam aspirants, and quiz creators.*
 
 </div>
+
+
+### Pollinations AI solutions for `/aiset`
+
+Create a **Secret API key** at https://enter.pollinations.ai/keys and set these server-side environment variables (Heroku: Settings → Config Vars):
+
+```env
+POLLINATIONS_API_KEY=sk_your_secret_key_here
+POLLINATIONS_URL=https://gen.pollinations.ai/v1/chat/completions
+POLLINATIONS_MODEL=openai/gpt-4o-mini
+```
+
+Use a secret `sk_` key, not a publishable `pk_` App Key. `/aiset` calls Pollinations directly; normal `/pdf` and quiz-result reports do not make AI calls. Each PDF generation runs up to four solution requests concurrently.
