@@ -305,14 +305,21 @@ Data lives in MongoDB Atlas — a free M0 cluster is enough to get started (see 
 </div>
 
 
-### Pollinations AI solutions for `/aiset`
+### Gemini Free Tier AI solutions for `/aiset`
 
-Create a **Secret API key** at https://enter.pollinations.ai/keys and set these server-side environment variables (Heroku: Settings → Config Vars):
+Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/apikey) and set these server-side environment variables (Heroku: Settings → Config Vars):
+
+```env
+GEMINI_API_KEY=your_google_ai_studio_api_key
+GEMINI_MODEL=gemini-2.5-flash-lite
+```
+
+Gemini is tried first. If it is unavailable or rate-limited, the bot can use Pollinations as an optional fallback when `POLLINATIONS_API_KEY` is configured. `/aiset` will never print provider error messages as AI solutions. Each PDF generation runs up to four solution requests concurrently. Free Tier quotas and model availability are controlled by Google and may change.
+
+Optional Pollinations fallback:
 
 ```env
 POLLINATIONS_API_KEY=sk_your_secret_key_here
 POLLINATIONS_URL=https://gen.pollinations.ai/v1/chat/completions
 POLLINATIONS_MODEL=openai/gpt-4o-mini
 ```
-
-Use a secret `sk_` key, not a publishable `pk_` App Key. `/aiset` calls Pollinations directly; normal `/pdf` and quiz-result reports do not make AI calls. Each PDF generation runs up to four solution requests concurrently.
