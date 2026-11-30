@@ -137,7 +137,10 @@ GEMINI_URL: str = _env(
     "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent",
 )
 GROQ_URL: str = _env("GROQ_URL", "https://api.groq.com/openai/v1/chat/completions")
-POLLINATIONS_URL: str = _env("POLLINATIONS_URL", "https://text.pollinations.ai/openai")
+# Pollinations' current OpenAI-compatible API. Keep the secret key server-side.
+POLLINATIONS_URL: str = _env("POLLINATIONS_URL", "https://gen.pollinations.ai/v1/chat/completions")
+POLLINATIONS_API_KEY: str | None = _env("POLLINATIONS_API_KEY")
+POLLINATIONS_MODEL: str = _env("POLLINATIONS_MODEL", "openai/gpt-4o-mini")
 
 # ---------------------------------------------------------------------------
 # Rate limiting / quiz tuning
