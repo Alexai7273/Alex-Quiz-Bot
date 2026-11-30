@@ -1,12 +1,6 @@
-"""
-Advance Quiz Bot — Open Source Project
-Original: Gagan (github.com/devgaganin) | Ref: https://t.me/advance_quiz_bot
-Reviewed & verified with Claude AI assistance.
-
-⚠️ MODIFIED: AI Solution generation is DISABLED for PDF reports.
-PDF reports now contain ONLY: Question + Options + Correct Answer + manual Explanation + Reference.
-No AI calls are made when generating PDF reports.
-AI is still used ONLY by /aiset (AI quiz generation) and /pdfquiz (PDF→quiz).
+"""Quiz report PDF/HTML rendering.
+AI solutions are generated only when explicitly requested by /aiset.
+Normal /pdf and quiz-result reports remain AI-free.
 """
 
 from __future__ import annotations
@@ -16,8 +10,11 @@ import logging
 import os
 import re
 import time
+import asyncio
 from datetime import datetime
 from typing import Any, Literal, Optional
+
+from quizbot.shared import config
 
 logger = logging.getLogger(__name__)
 
@@ -177,7 +174,7 @@ def _detect_language(text: str) -> str:
 
 
 # ══════════════════════════════════════════════════════════════════════
-# PRACTICE SHEET BUILDER — AI DISABLED
+# PRACTICE SHEET BUILDER
 # ══════════════════════════════════════════════════════════════════════
 
 def _build_practice_sheet_html(
@@ -189,21 +186,19 @@ def _build_practice_sheet_html(
     use_ai: bool = False,
     progress_callback=None,
 ) -> tuple[str, list[tuple[int, str]], list[dict], dict[int, str]]:
-    # HARD KILL SWITCH — AI solution always OFF in PDF reports
-    use_ai = False
-
     import random
     section_map = _build_section_map(sections)
     questions_html = ""
     answer_key: list[tuple[int, str]] = []
     solutions: list[dict] = []
     ai_solutions_raw: dict[int, str] = {}
+    ai_jobs: list[dict] = []
     polls_list = sorted(session_polls.items(), key=lambda x: x[1].get("question_index", 0))
     letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
     last_section = None
     display_num = 0
 
-    logger.info("📊 PDF Report → %d questions, AI solutions DISABLED", len(polls_list))
+    logger.info("📊 PDF Report → %d questions, AI solutions %s", len(polls_list), "ENABLED" if use_ai else "DISABLED")
 
     for i, (_poll_id, pdata) in enumerate(polls_list):
         q_idx = pdata.get("question_index", i)
@@ -285,8 +280,15 @@ def _build_practice_sheet_html(
         if manual_expl.lower() in ("none", "null", "n/a", "-", ""):
             manual_expl = ""
 
-        # NO AI CALL — ai_text always empty
         ai_text = ""
+        if use_ai and has_answer and has_options:
+            ai_jobs.append({
+                "num": display_num,
+                "question": clean_q_text,
+                "options": shuffled_options,
+                "correct_letters": correct_letters,
+                "correct_text": ", ".join(str(shuffled_options[c]) for c in correct_ids_final if 0 <= c < len(shuffled_options)),
+            })
 
         solutions.append({
             "num": display_num,
@@ -308,7 +310,83 @@ def _build_practice_sheet_html(
         else:
             questions_html += f'<div class="qs-item qs-item-note">{question_line}</div>'
 
+    if use_ai and ai_jobs:
+        api_key = config.POLLINATIONS_API_KEY
+        if not api_key:
+            logger.error("/aiset requested but POLLINATIONS_API_KEY is not configured")
+            if progress_callback:
+                for job in ai_jobs:
+                    progress_callback(job["num"], len(ai_jobs), 0, job["num"], False)
+        else:
+            generated = asyncio.run(_generate_pollinations_solutions(ai_jobs, api_key))
+            for job_index, (job, solution_text) in enumerate(zip(ai_jobs, generated), start=1):
+                if solution_text:
+                    ai_solutions_raw[job["num"]] = solution_text
+                    target = next((x for x in solutions if x["num"] == job["num"]), None)
+                    if target is not None:
+                        target["ai_solution"] = _safe_html(solution_text)
+                if progress_callback:
+                    progress_callback(job_index, len(ai_jobs), sum(bool(x) for x in generated[:job_index]), job["num"], bool(solution_text))
+
     return questions_html, answer_key, solutions, ai_solutions_raw
+
+
+async def _generate_pollinations_solutions(jobs: list[dict], api_key: str) -> list[str]:
+    """Generate explanations through Pollinations' authenticated chat API.
+
+    At most four requests run concurrently; failures are isolated per question
+    so a temporary provider error never prevents the PDF itself from rendering.
+    """
+    import aiohttp
+
+    endpoint = config.POLLINATIONS_URL
+    model = config.POLLINATIONS_MODEL
+    timeout = aiohttp.ClientTimeout(total=90, connect=20)
+    semaphore = asyncio.Semaphore(4)
+    results = [""] * len(jobs)
+
+    async def one(index: int, job: dict, session: aiohttp.ClientSession) -> None:
+        opts = "\n".join(f"{chr(65+i)}) {option}" for i, option in enumerate(job["options"]))
+        is_hindi = _detect_language(job["question"] + " " + " ".join(job["options"])) == "Hindi"
+        if is_hindi:
+            instruction = "आप भारतीय प्रतियोगी परीक्षाओं के अनुभवी शिक्षक हैं। दिए गए प्रश्न का सही, स्पष्ट और चरण-दर-चरण समाधान सरल हिंदी में लिखें। सही उत्तर को verify करें, बाकी विकल्प गलत क्यों हैं संक्षेप में बताएं। कोई नया उत्तर न गढ़ें। केवल समाधान दें।"
+        else:
+            instruction = "You are an experienced Indian competitive-exam teacher. Explain the supplied question accurately and clearly, step by step. Verify the supplied correct answer and briefly explain why other options are incorrect. Do not invent facts. Return only the solution."
+        prompt = (f"Question: {job['question']}\n\nOptions:\n{opts}\n\n"
+                  f"Correct answer: {job['correct_letters']} — {job['correct_text']}\n\n"
+                  "Write a useful explanation suitable for a PDF study guide.")
+        payload = {"model": model, "messages": [{"role": "system", "content": instruction},
+                   {"role": "user", "content": prompt}], "temperature": 0.25,
+                   "max_tokens": 700, "stream": False}
+        async with semaphore:
+            for attempt in range(3):
+                try:
+                    async with session.post(endpoint, json=payload, headers={
+                        "Authorization": f"Bearer {api_key}", "Content-Type": "application/json"
+                    }) as response:
+                        try:
+                            data = await response.json(content_type=None)
+                        except Exception:
+                            data = {"error": await response.text()}
+                        if response.status == 200:
+                            content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+                            if isinstance(content, list):
+                                content = "\n".join(str(part.get("text", "")) for part in content if isinstance(part, dict))
+                            results[index] = str(content).strip()
+                            return
+                        detail = str(data)[:350]
+                        if response.status not in (429, 500, 502, 503, 504) or attempt == 2:
+                            logger.warning("Pollinations solution Q%s failed (%s): %s", job["num"], response.status, detail)
+                            return
+                except (aiohttp.ClientError, asyncio.TimeoutError) as exc:
+                    if attempt == 2:
+                        logger.warning("Pollinations solution Q%s network error: %s", job["num"], exc)
+                        return
+                await asyncio.sleep(1.5 * (attempt + 1))
+
+    async with aiohttp.ClientSession(timeout=timeout) as session:
+        await asyncio.gather(*(one(i, job, session) for i, job in enumerate(jobs)))
+    return results
 
 
 # ══════════════════════════════════════════════════════════════════════
@@ -358,12 +436,13 @@ def _build_solutions_html(solutions: list[dict]) -> str:
 
         expl_block = f'<div class="sol-explanation">{sol["explanation"]}</div>' if sol["explanation"] else ""
         ref_block = f'<div class="sol-reference"><b>\U0001F4DD Reference:</b> {sol["reference"]}</div>' if sol["reference"] else ""
+        ai_block = f'<div class="ai-solution"><b>\U0001F916 AI Solution:</b><br>{sol["ai_solution"]}</div>' if sol.get("ai_solution") else ""
         opts_wrapper = f'<div class="sol-options">{opts_block}</div>' if opts_block else ""
 
         blocks.append(
             f'<div class="sol-item">'
             f'<div class="sol-question"><span class="sol-num">{sol["num"]}.</span> {sol["question"]}</div>'
-            f'{opts_wrapper}{answer_banner}{expl_block}{ref_block}'
+            f'{opts_wrapper}{answer_banner}{expl_block}{ai_block}{ref_block}'
             f'</div>'
         )
     return (
@@ -416,6 +495,7 @@ body { font-family: 'Noto Sans', 'Noto Sans Devanagari', sans-serif; color: #1e2
 .sol-answer { background: #f0fdf4; border: 1px solid #86efac; padding: 4px 8px; border-radius: 4px; font-size: 9pt; color: #14532d; margin-bottom: 4px; }
 .sol-answer-letter { color: #16a34a; font-weight: 800; font-size: 10pt; }
 .sol-explanation { background: #fef9c3; border-left: 2px solid #d97706; padding: 5px 8px; font-size: 8.5pt; color: #78350f; border-radius: 0 3px 3px 0; margin-bottom: 4px; line-height: 1.4; }
+.ai-solution { background: #f0f9ff; border-left: 3px solid #0284c7; padding: 6px 9px; font-size: 8.5pt; color: #0c4a6e; border-radius: 0 3px 3px 0; margin-bottom: 4px; line-height: 1.45; }
 .sol-reference { background: #eff6ff; border-left: 2px solid #2563eb; padding: 4px 8px; font-size: 8pt; color: #1e3a8a; border-radius: 0 3px 3px 0; margin-bottom: 3px; line-height: 1.35; }
 math { font-size: 9pt; } math[display="block"] { display: block; margin: 4px auto; text-align: center; }
 .footer-info { text-align: center; font-size: 7pt; color: #94a3b8; margin-top: 16px; border-top: 1px solid #e2e8f0; padding-top: 6px; }
@@ -426,7 +506,7 @@ _MODERN_CSS = _CLASSIC_CSS
 
 
 # ══════════════════════════════════════════════════════════════════════
-# MAIN PDF RENDERER — AI DISABLED
+# MAIN PDF RENDERER
 # ══════════════════════════════════════════════════════════════════════
 
 def render_quiz_pdf(
@@ -437,17 +517,14 @@ def render_quiz_pdf(
     use_ai: bool = False,
     progress_callback=None,
 ) -> tuple[bool, dict[int, str]]:
-    # HARD KILL SWITCH — AI never runs from PDF path
-    use_ai = False
-
     try:
         from weasyprint import HTML
     except ImportError:
         return False, {}
 
     t_start = time.time()
-    logger.info("▶️  render_quiz_pdf START — quiz=%r, %d questions, AI=DISABLED",
-                quiz_name, len(session_polls))
+    logger.info("▶️  render_quiz_pdf START — quiz=%r, %d questions, AI=%s",
+                quiz_name, len(session_polls), "ON" if use_ai else "OFF")
 
     bg_css = ""
     if bg_image_b64:
@@ -455,7 +532,7 @@ def render_quiz_pdf(
 
     questions_html, answer_key, solutions, ai_solutions = _build_practice_sheet_html(
         questions, session_polls, sections, shuffle_options, style,
-        use_ai=False, progress_callback=progress_callback,
+        use_ai=use_ai, progress_callback=progress_callback,
     )
     answer_key_html = _build_answer_key_html(answer_key)
     solutions_html = _build_solutions_html(solutions)
@@ -480,7 +557,7 @@ def render_quiz_pdf(
 
     try:
         HTML(string=html_content, base_url=".").write_pdf(output_path)
-        logger.info("✅ PDF written in %.1fs → %s (no AI solutions)", time.time() - t_start, output_path)
+        logger.info("✅ PDF written in %.1fs → %s (%d AI solutions)", time.time() - t_start, output_path, len(ai_solutions))
         return True, {}
     except Exception as e:
         logger.error("WeasyPrint PDF generation failed after %.1fs: %s", time.time() - t_start, e)
