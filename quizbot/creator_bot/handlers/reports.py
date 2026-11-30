@@ -871,7 +871,7 @@ def register(app: Client) -> None:
     app.on_message(filters.command("txt2pdf") & filters.private)(txt2pdf_cmd)
     app.on_message(filters.command("txt2html") & filters.private)(txt2html_cmd)
     app.on_message(filters.command("txt2set") & filters.private)(txt2set_cmd)
-    app.on_message(filters.command("aiset") & filters.private)(aiset_cmd)
+    app.on_message(filters.command("aisolution") & filters.private)(aiset_cmd)
     # NEW — any text → notes
     app.on_message(filters.command(["txt2notes", "notes"]) & filters.private)(txt2notes_cmd)
 
