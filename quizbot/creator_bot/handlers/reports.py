@@ -450,12 +450,11 @@ async def process_txt_file(c: Client, m: Message, doc, action: str):
 
         use_ai = (action == "aiset")
         ai_solutions: dict = {}
-        if use_ai and not config.POLLINATIONS_API_KEY:
+        if use_ai and not config.GEMINI_API_KEY and not config.POLLINATIONS_API_KEY:
             await status.edit_text(
-                "⚠️ **Pollinations API key missing**\n\n"
-                "Create a Secret API key at https://enter.pollinations.ai/keys and add it "
-                "to your hosting Config Vars as `POLLINATIONS_API_KEY` (use the `sk_` key, "
-                "not a `pk_` App Key). Then restart/redeploy the bot and send the file again."
+                "⚠️ **AI API key missing**\n\n"
+                "Add a Gemini API key as `GEMINI_API_KEY` in your hosting Config Vars. "
+                "Gemini Free Tier key: https://aistudio.google.com/apikey"
             )
             return
 
@@ -871,7 +870,7 @@ def register(app: Client) -> None:
     app.on_message(filters.command("txt2pdf") & filters.private)(txt2pdf_cmd)
     app.on_message(filters.command("txt2html") & filters.private)(txt2html_cmd)
     app.on_message(filters.command("txt2set") & filters.private)(txt2set_cmd)
-    app.on_message(filters.command("aisolution") & filters.private)(aiset_cmd)
+    app.on_message(filters.command("aiset") & filters.private)(aiset_cmd)
     # NEW — any text → notes
     app.on_message(filters.command(["txt2notes", "notes"]) & filters.private)(txt2notes_cmd)
 
