@@ -450,11 +450,12 @@ async def process_txt_file(c: Client, m: Message, doc, action: str):
 
         use_ai = (action == "aiset")
         ai_solutions: dict = {}
-        if use_ai and not config.GEMINI_API_KEY and not config.POLLINATIONS_API_KEY:
+        if use_ai and not config.POLLINATIONS_API_KEY:
             await status.edit_text(
-                "⚠️ **AI API key missing**\n\n"
-                "Add a Gemini API key as `GEMINI_API_KEY` in your hosting Config Vars. "
-                "Gemini Free Tier key: https://aistudio.google.com/apikey"
+                "⚠️ **Pollinations API key missing**\n\n"
+                "Create a Secret API key at https://enter.pollinations.ai/keys and add it "
+                "to your hosting Config Vars as `POLLINATIONS_API_KEY` (use the `sk_` key, "
+                "not a `pk_` App Key). Then restart/redeploy the bot and send the file again."
             )
             return
 
