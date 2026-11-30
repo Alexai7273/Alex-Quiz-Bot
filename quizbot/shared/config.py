@@ -132,12 +132,10 @@ MINI_APP_REQUIRE_PREMIUM: bool = _env_bool("MINI_APP_REQUIRE_PREMIUM", False)
 OPENROUTER_DEFAULT_KEYS: list[str] = [
     k for k in _env("OPENROUTER_DEFAULT_KEYS", "").split(",") if k
 ]
-GEMINI_MODEL: str = _env("GEMINI_MODEL", "gemini-2.5-flash-lite")
 GEMINI_URL: str = _env(
     "GEMINI_URL",
-    f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent",
+    "https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash:generateContent",
 )
-GEMINI_API_KEY: str | None = _env("GEMINI_API_KEY")
 GROQ_URL: str = _env("GROQ_URL", "https://api.groq.com/openai/v1/chat/completions")
 # Pollinations' current OpenAI-compatible API. Keep the secret key server-side.
 POLLINATIONS_URL: str = _env("POLLINATIONS_URL", "https://gen.pollinations.ai/v1/chat/completions")
